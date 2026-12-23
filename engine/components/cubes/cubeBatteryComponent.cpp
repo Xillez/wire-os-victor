@@ -23,8 +23,18 @@
 
 #include "proto/external_interface/shared.pb.h"
 
+#include "util/console/consoleInterface.h"
 #include "util/logging/DAS.h"
 #include "util/logging/logging.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+// Fork: report fixed, non-default values in the new CubeBattery fields (chemistry LIPO_1S,
+// percent 42, is_charging true), so the EventStream test can tell "sent" from "dropped".
+// Off by default: never leave it on with a real cube.
+CONSOLE_VAR(bool, kCubeBatteryFakeForkFields, "CubeBattery", false);
 
 namespace Anki {
 namespace Vector {
@@ -39,6 +49,20 @@ namespace {
   
   // After this many consecutive low battery readings, send a message out indicating "low battery"
   const int kMaxNumConsecutiveLowReadings = 5;
+
+  // Fork: rough linear map from a 1.5 V alkaline cell's voltage to percent. Below the 1.1 V
+  // "low" threshold there is little left, so the curve ends at 1.0 V.
+  constexpr float kAlkalineEmpty_volts = 1.0f;
+  constexpr float kAlkalineFull_volts  = 1.5f;
+
+  // Fork: re-send CubeBattery this often while a cube is connected (with is_snapshot = true)
+  constexpr float kSnapshotInterval_sec = 10.f;
+
+  // Fork: only treat a percent change this big as "changed", so ADC noise doesn't flood the stream
+  constexpr int kPercentChangeToBroadcast = 5;
+
+  // Fork: values reported when kCubeBatteryFakeForkFields is on (all non-default on the wire)
+  constexpr uint32_t kFakePercent = 42;
 }
   
 CubeBatteryComponent::CubeBatteryComponent()
@@ -59,6 +83,7 @@ void CubeBatteryComponent::InitDependent(Vector::Robot* robot, const RobotCompMa
 
 void CubeBatteryComponent::UpdateDependent(const RobotCompMap& dependentComps)
 {
+  BroadcastConnectedCubeBatteryIfNeeded();
 }
 
 
@@ -104,7 +129,93 @@ std::unique_ptr<external_interface::CubeBattery> CubeBatteryComponent::GetCubeBa
   msg->set_battery_volts(cubeInfo.batteryVolts);
   const auto now_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
   msg->set_time_since_last_reading_sec(now_sec - cubeInfo.timeOfLastReading_sec);
+  SetForkFields(*msg, cubeInfo);
   return msg;
+}
+
+
+void CubeBatteryComponent::SetForkFields(external_interface::CubeBattery& msg,
+                                         const CubeBatteryInfo& info) const
+{
+  using namespace external_interface;
+
+  if (kCubeBatteryFakeForkFields) {
+    msg.set_chemistry(CubeBattery_CubeBatteryChemistry_LIPO_1S);
+    msg.set_percent(kFakePercent);
+    msg.set_is_charging(true);
+    return;
+  }
+
+  // Cubes only report a voltage so far (the stock protocol's VOLTAGE_DATA), which means a
+  // 1.5 V alkaline cell. LIPO_1S comes with the custom cube's own battery message.
+  const float fraction = (info.batteryVolts - kAlkalineEmpty_volts) /
+                         (kAlkalineFull_volts - kAlkalineEmpty_volts);
+  const float clamped = std::min(std::max(fraction, 0.f), 1.f);
+  msg.set_chemistry(CubeBattery_CubeBatteryChemistry_ALKALINE_1V5);
+  msg.set_percent(static_cast<uint32_t>(std::lround(100.f * clamped)));
+  msg.set_is_charging(false);
+}
+
+
+void CubeBatteryComponent::BroadcastConnectedCubeBatteryIfNeeded()
+{
+  if (_robot == nullptr || _gi == nullptr) {
+    return;
+  }
+
+  // Only the connected cube: a disconnected cube's battery doesn't change, and re-sending a
+  // stale reading every few seconds would only add noise.
+  const auto& cubeComms = _robot->GetCubeCommsComponent();
+  if (!cubeComms.IsConnectedToCube()) {
+    return;
+  }
+  const auto& factoryId = cubeComms.GetConnectedCubeFactoryId();
+  const auto infoIt = _cubeBatteryInfo.find(factoryId);
+  if (infoIt == _cubeBatteryInfo.end()) {
+    return; // No voltage reading from this cube yet
+  }
+
+  // This runs every engine tick: only build a message when there is a new reading to compare,
+  // or a snapshot is due.
+  const float now_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
+  const bool newReading = (infoIt->second.timeOfLastReading_sec != _lastComparedReading_sec);
+  const bool snapshotDue = (_lastBroadcast.time_sec >= 0.f) &&
+                           ((now_sec - _lastBroadcast.time_sec) >= kSnapshotInterval_sec);
+  if (!newReading && !snapshotDue) {
+    return;
+  }
+  _lastComparedReading_sec = infoIt->second.timeOfLastReading_sec;
+
+  auto msg = GetCubeBatteryMsg();
+  if (msg == nullptr || msg->factory_id() != factoryId) {
+    return;
+  }
+
+  const int percent = static_cast<int>(msg->percent());
+  const bool changed = (_lastBroadcast.time_sec < 0.f) ||
+                       (_lastBroadcast.factoryId != factoryId) ||
+                       (_lastBroadcast.level != msg->level()) ||
+                       (_lastBroadcast.chemistry != msg->chemistry()) ||
+                       (_lastBroadcast.isCharging != msg->is_charging()) ||
+                       (std::abs(_lastBroadcast.percent - percent) >= kPercentChangeToBroadcast);
+  if (!changed && !snapshotDue) {
+    return;
+  }
+
+  msg->set_is_snapshot(!changed);
+
+  // On a snapshot, keep the last broadcast values as the baseline, so slow drift still adds up
+  // to a "changed" broadcast once it reaches kPercentChangeToBroadcast.
+  if (changed) {
+    _lastBroadcast.factoryId = factoryId;
+    _lastBroadcast.level = msg->level();
+    _lastBroadcast.chemistry = msg->chemistry();
+    _lastBroadcast.percent = percent;
+    _lastBroadcast.isCharging = msg->is_charging();
+  }
+  _lastBroadcast.time_sec = now_sec;
+
+  _gi->Broadcast(ExternalMessageRouter::Wrap(msg.release()));
 }
 
 

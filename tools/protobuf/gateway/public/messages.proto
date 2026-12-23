@@ -939,10 +939,21 @@ message CubeBattery {
     Low    = 0;
     Normal = 1;
   }
+  // Fork additions (Xillez/wire-os-victor). Enum value 0 is always "unknown",
+  // so an engine without these fields never claims a real value.
+  enum CubeBatteryChemistry {
+    CHEMISTRY_UNKNOWN = 0;
+    ALKALINE_1V5      = 1; // Stock cube cell, reported as a voltage only
+    LIPO_1S           = 2; // Custom cube (single-cell LiPo)
+  }
   CubeBatteryLevel level = 1;
   string           factory_id = 2;
   float            battery_volts = 3;
   float            time_since_last_reading_sec = 4;
+  uint32               percent = 5;     // 0-100; only valid when chemistry is not CHEMISTRY_UNKNOWN
+  bool                 is_charging = 6;
+  CubeBatteryChemistry chemistry = 7;
+  bool                 is_snapshot = 8; // true on the periodic re-send, false when sent on a change
 }
 
 message VersionStateRequest {}

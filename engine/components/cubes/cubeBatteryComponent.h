@@ -80,9 +80,28 @@ private:
     float timeOfLastReading_sec = -1.f; // basestation timer
     int numConsecutiveLowReadings = 0;
   };
-  
+
   std::map<BleFactoryId, CubeBatteryInfo> _cubeBatteryInfo;
-  
+
+  // Fork: what was last broadcast on the EventStream, so CubeBattery is sent when it changes
+  // and re-sent as a snapshot every few seconds while a cube is connected.
+  struct LastBroadcast {
+    BleFactoryId factoryId;
+    int level = -1;
+    int chemistry = -1;
+    int percent = -1;
+    bool isCharging = false;
+    float time_sec = -1.f; // basestation timer; < 0 means nothing sent yet
+  };
+  LastBroadcast _lastBroadcast;
+  float _lastComparedReading_sec = -1.f; // timeOfLastReading_sec of the last reading compared
+
+  // Fill in the fork fields (percent, is_charging, chemistry) from what we know about the cube
+  void SetForkFields(external_interface::CubeBattery& msg, const CubeBatteryInfo& info) const;
+
+  // Broadcast the connected cube's battery if it changed, or as a snapshot when one is due
+  void BroadcastConnectedCubeBatteryIfNeeded();
+
 };
 
 }

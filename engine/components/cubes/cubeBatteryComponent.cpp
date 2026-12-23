@@ -167,6 +167,8 @@ void CubeBatteryComponent::BroadcastConnectedCubeBatteryIfNeeded()
   // stale reading every few seconds would only add noise.
   const auto& cubeComms = _robot->GetCubeCommsComponent();
   if (!cubeComms.IsConnectedToCube()) {
+    // Forget what was sent, so the first broadcast after a (re)connect is a change, not a snapshot
+    _lastBroadcast = LastBroadcast{};
     return;
   }
   const auto& factoryId = cubeComms.GetConnectedCubeFactoryId();
@@ -204,6 +206,9 @@ void CubeBatteryComponent::BroadcastConnectedCubeBatteryIfNeeded()
 
   msg->set_is_snapshot(!changed);
 
+  // A falling battery can give two non-snapshot broadcasts: this one when the level flips to Low,
+  // and stock's low-battery broadcast after kMaxNumConsecutiveLowReadings. Both carry the same data.
+  //
   // On a snapshot, keep the last broadcast values as the baseline, so slow drift still adds up
   // to a "changed" broadcast once it reaches kPercentChangeToBroadcast.
   if (changed) {

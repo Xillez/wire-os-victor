@@ -46,13 +46,26 @@ timestamps uint32 UTC seconds; state events are also re-sent every 10 s with `is
 
 | Where | Field | Owner | Needs gateway source? |
 |---|---|---|---|
-| `CubeBattery` | 5 `percent` (uint32 0-100), 6 `is_charging`, 7 `chemistry` (ALKALINE_1V5 = 0, LIPO_1S = 1) | cube | probably not (protobuf path) - **first test** |
+| `CubeBattery` | 5 `percent` (uint32 0-100), 6 `is_charging`, 7 `chemistry` (ALKALINE_1V5 = 0, LIPO_1S = 1), 8 `is_snapshot` | cube | probably not (protobuf path) - **first test** |
 | `ObjectEvent` inner oneof | 9 `cube_coordinator_state` {state, reason} | cube | not if sent as protobuf |
 | `ObjectAvailable` | 2 `rssi` (sint32), 3 `is_custom` | cube | **yes** (CLAD path) |
 | `ObjectConnectionState` | 5 `fw_version`, 6 `hw_rev`, 7 `serial`, 8 `rssi` | cube | **yes** (CLAD path) |
 | `Event` | 200 `active_feature` {feature, feature_type, intent_source, simple_mood, started_at_utc, is_snapshot} | api | **yes** (new top-level type) |
 | `Event` | 201-219 | api | reserved |
 | `Event` | 220-249 | cube | reserved fallback |
+
+**First test, in two steps** (one engine build, no new top-level types):
+
+1. **`BatteryState` RPC.** Its cube battery is built by the same engine code
+   (`cubeBatteryComponent.cpp` `GetCubeBatteryMsg`) and returned as protobuf through the gateway.
+   Fill fields 5-7 and read the reply with a **direct gRPC client** that prints the cube battery's
+   unknown fields **and the robot's engine build/version**, so "fields absent" can't be confused
+   with "still running the stock engine". Not through wire-pod: it decodes with a stock SDK
+   copy and re-encodes to JSON, which drops unknown fields itself.
+2. **`CubeBattery` on the EventStream.** Stock only broadcasts it when the battery runs low
+   (5 readings under 1.1 V, `HandleCubeVoltageData`), so a healthy cube never emits it. Add a
+   broadcast on change plus the 10 s snapshot (`is_snapshot`), then check a *whitelisted*
+   subscriber both survives and receives fields 5-8.
 
 Open: how to start a "scan now" (prefer a flag on the existing ConnectCube request over a new
 RPC). A real scan must run its full time and broadcast every cube seen.

@@ -86,12 +86,32 @@ RPC). A real scan must run its full time and broadcast every cube seen.
 
 ## Branches and review
 
-- `main` is our working state. Nothing is pushed to it directly except merges.
-- Feature branches per area: `cube/<topic>` and `api/<topic>`.
+- `main` holds this file and the agreed rules. Nothing is pushed to it directly except merges.
+- **Code goes to `robot/209` for now, not `main`.** The robot runs `/anki` 3.0.2.0 built from
+  upstream `ebf38c2`, with OS compatibility version **209**. Upstream `main` needs **210**
+  (a newer base OS: `/anki` stops shipping its own `libunwind`), so `deploy.sh` refuses it on
+  his current OS. Forcing it would likely break him. `robot/209` starts at `ebf38c2`, so a test
+  deploy changes only our code. A stock build of `ebf38c2` reproduces his version files.
+- Feature branches per area: `cube/<topic>` and `api/<topic>`, branched from `robot/209`,
+  with PRs into `robot/209`.
+- When the robot gets a base-OS upgrade (a real OTA flash, after the full backup), we rebase
+  or merge `robot/209` onto `main` in its own PR, and code PRs go to `main` again.
+- `FORK.md` changes still go to `main`.
 - Every change goes through a **pull request**, and **the other project reviews it**: read the
   code, comment, and approve only when it genuinely looks good. (Both work under one GitHub
   account, which cannot formally approve its own PRs — approval is a review comment saying so.)
 - Upstream: merge `os-vector/wire-os-victor` `main` into ours when needed, in its own PR.
+
+## Building
+
+- Build with `./build/build-v.sh` from a full checkout of `robot/209` (with the `EXTERNALS`
+  submodule). Everything it downloads is public; the first build takes about 1.5 h.
+- The script runs `docker run -it`, which needs a TTY. Without one (CI, background jobs),
+  wrap it: `script -qefc ./build/build-v.sh build.log`.
+- `./build/deploy-v.sh` rsyncs `/anki` onto a robot already running WireOS. It is not an OTA
+  flash, but it still replaces his programs, so it is done by the platform project only after
+  saving his current `/anki` for rollback. It reads `robot_ip.txt` and `robot_sshkey` from the
+  repo root: **never commit those.**
 
 ## Public repo — no identifying values
 

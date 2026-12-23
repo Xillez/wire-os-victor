@@ -87,6 +87,14 @@ namespace Vector {
       _scanFinishedCallback = callback;
     }
     
+    // Fork: gets called with the raw value of the custom cube's info characteristic (see
+    // cubeBleClient/cubeInfo.h), once after the firmware check and on every notification.
+    // Stock cubes don't have the characteristic, so it is never called for them.
+    using CubeInfoCallback = std::function<void(const std::string& addr, const std::vector<uint8_t>& data)>;
+    void RegisterCubeInfoCallback(const CubeInfoCallback& callback) {
+      _cubeInfoCallback = callback;
+    }
+
   protected:
     virtual void OnScanResults(int error,
                                const std::vector<BluetoothDaemon::ScanResultRecord>& records) override;
@@ -121,6 +129,9 @@ namespace Vector {
     // Callback for "scanning for cubes" timer
     void ScanningTimerCallback(ev::timer& w, int revents);
     
+    // Fork: read the custom cube's info characteristic, if the connected cube has one
+    void ReadCubeInfoIfPresent();
+
     // Read the cube firmware file from disk and place it into firmware
     bool GetCubeFirmwareFromDisk(std::vector<uint8_t>& firmware);
     
@@ -141,6 +152,10 @@ namespace Vector {
     AdvertisementCallback          _advertisementCallback;
     ReceiveDataCallback            _receiveDataCallback;
     ScanFinishedCallback           _scanFinishedCallback;
+    CubeInfoCallback               _cubeInfoCallback;
+
+    // Fork: true if the connected cube's GATT table has the info characteristic
+    std::atomic<bool> _hasCubeInfoCharacteristic{false};
     
     // The thread that runs the ev loop for server comms callbacks
     std::thread _loopThread;

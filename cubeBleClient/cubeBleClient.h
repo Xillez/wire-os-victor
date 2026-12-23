@@ -17,6 +17,7 @@
 #include "clad/types/cubeCommsTypes.h"
 
 #include "coretech/common/shared/types.h"
+#include "cubeBleClient/cubeInfo.h"
 
 #include <vector>
 #include <functional>
@@ -60,6 +61,9 @@ public:
   using CubeConnectionCallback    = std::function<void(const BleFactoryId&, const bool connected)>;
   using ScanFinishedCallback      = std::function<void(void)>;
   using ConnectionFailedCallback  = std::function<void(const BleFactoryId&)>;
+  // Fork: the custom cube's info record (cubeBleClient/cubeInfo.h), read after connecting and
+  // notified on battery changes. Never called for stock cubes.
+  using CubeInfoCallback          = std::function<void(const BleFactoryId&, const CubeInfo&)>;
   
   void RegisterObjectAvailableCallback(const ObjectAvailableCallback& callback) {
     _objectAvailableCallbacks.push_back(callback);
@@ -72,6 +76,9 @@ public:
   }
   void RegisterScanFinishedCallback(const ScanFinishedCallback& callback) {
     _scanFinishedCallbacks.push_back(callback);
+  }
+  void RegisterCubeInfoCallback(const CubeInfoCallback& callback) {
+    _cubeInfoCallbacks.push_back(callback);
   }
   void RegisterConnectionFailedCallback(const ConnectionFailedCallback& callback) {
     _connectionFailedCallbacks.push_back(callback);
@@ -120,6 +127,9 @@ private:
   // callbacks for when a connection attempt times out or fails
   std::vector<ConnectionFailedCallback> _connectionFailedCallbacks;
   
+  // Fork: custom cube info callbacks
+  std::vector<CubeInfoCallback> _cubeInfoCallbacks;
+
   bool _inited = false;
   
   // Current state of cube connection

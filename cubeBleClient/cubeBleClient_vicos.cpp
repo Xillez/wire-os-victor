@@ -69,6 +69,11 @@ namespace {
   CubeAdvertisementBuffer _cubeAdvertisementBuffer;
   std::mutex _cubeAdvertisementBuffer_mutex;
 
+  // Fork: shared queue for the custom cube's info records received on the client thread
+  using CubeInfoRecvBuffer = std::queue<std::vector<uint8_t>>;
+  CubeInfoRecvBuffer _cubeInfoRecvBuffer;
+  std::mutex _cubeInfoRecvBuffer_mutex;
+
   // Flag indicating when scanning for cubes has completed
   std::atomic<bool> _scanningFinished{false};
   
@@ -110,6 +115,13 @@ CubeBleClient::CubeBleClient()
   _bleClient->RegisterScanFinishedCallback([](){
     _scanningFinished = true;
   });
+
+#ifndef STANDALONE_SIM
+  _bleClient->RegisterCubeInfoCallback([](const std::string& addr, const std::vector<uint8_t>& data){
+    std::lock_guard<std::mutex> lock(_cubeInfoRecvBuffer_mutex);
+    _cubeInfoRecvBuffer.push(data);
+  });
+#endif
 
 }
 
@@ -296,6 +308,30 @@ bool CubeBleClient::UpdateInternal()
                           CubeConnectionStateToString(_cubeConnectionState));
     }
     swapCubeMsgRecvBuffer.pop();
+  }
+
+  // Fork: deliver the custom cube's info records (none for stock cubes)
+  CubeInfoRecvBuffer swapCubeInfoRecvBuffer;
+  {
+    std::lock_guard<std::mutex> lock(_cubeInfoRecvBuffer_mutex);
+    swapCubeInfoRecvBuffer.swap(_cubeInfoRecvBuffer);
+  }
+
+  while (!swapCubeInfoRecvBuffer.empty()) {
+    const auto& data = swapCubeInfoRecvBuffer.front();
+    CubeInfo info;
+    if (_cubeConnectionState != CubeConnectionState::Connected) {
+      // Stale record from a cube we are no longer connected to
+    } else if (!ParseCubeInfo(data, info)) {
+      PRINT_NAMED_WARNING("CubeBleClient.UpdateInternal.UnknownCubeInfoFormat",
+                          "Ignoring cube info record (%zu bytes, format %d): unknown format",
+                          data.size(), data.empty() ? -1 : (int) data[0]);
+    } else {
+      for (const auto& callback : _cubeInfoCallbacks) {
+        callback(_currentCube, info);
+      }
+    }
+    swapCubeInfoRecvBuffer.pop();
   }
 
   // Check to see if scanning for cubes has finished

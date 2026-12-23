@@ -42,17 +42,44 @@ DDL's `vector-cloud` gateway, built by the WireOS maintainer from an unpublished
   fields should survive (to be verified on the robot before anything relies on it).
 
 Rules: additive only; oneof names snake_case (they are the filter keys); messages CamelCase;
-timestamps uint32 UTC seconds; state events are also re-sent every 10 s with `is_snapshot`.
+timestamps uint32 UTC seconds; state events are also re-sent every 10 s with `is_snapshot`;
+**enum value 0 is always `..._UNKNOWN`**, so an old engine or an unset field never claims a real
+value (proto3 can't tell "unset" from 0).
 
 | Where | Field | Owner | Needs gateway source? |
 |---|---|---|---|
-| `CubeBattery` | 5 `percent` (uint32 0-100), 6 `is_charging`, 7 `chemistry` (ALKALINE_1V5 = 0, LIPO_1S = 1) | cube | probably not (protobuf path) - **first test** |
+| `CubeBattery` | 5 `percent` (uint32 0-100, valid only when `chemistry` is not `CHEMISTRY_UNKNOWN`), 6 `is_charging`, 7 `chemistry` (CHEMISTRY_UNKNOWN = 0, ALKALINE_1V5 = 1, LIPO_1S = 2), 8 `is_snapshot` | cube | probably not (protobuf path) - **first test** |
 | `ObjectEvent` inner oneof | 9 `cube_coordinator_state` {state, reason} | cube | not if sent as protobuf |
 | `ObjectAvailable` | 2 `rssi` (sint32), 3 `is_custom` | cube | **yes** (CLAD path) |
 | `ObjectConnectionState` | 5 `fw_version`, 6 `hw_rev`, 7 `serial`, 8 `rssi` | cube | **yes** (CLAD path) |
 | `Event` | 200 `active_feature` {feature, feature_type, intent_source, simple_mood, started_at_utc, is_snapshot} | api | **yes** (new top-level type) |
 | `Event` | 201-219 | api | reserved |
 | `Event` | 220-249 | cube | reserved fallback |
+
+**First test, in two steps** (one engine build, no new top-level types).
+
+Ground rules for both steps:
+
+- **Every new field must hold a non-default value in the test build** (e.g. `percent` 1-100,
+  `chemistry` non-zero, `is_charging` true, `is_snapshot` true on snapshots). proto3 doesn't put
+  default values (0, false, enum 0) on the wire, so a default would read as "dropped" when
+  nothing was sent.
+- The checking client uses the **stock protos**, so fields 5-8 arrive as *unknown* fields
+  instead of being decoded, and it prints them **plus the robot's engine build/version**, so
+  "fields absent" can't be confused with "still running the stock engine". Not wire-pod: it
+  decodes with a stock SDK copy and re-encodes to JSON, which drops unknown fields itself.
+
+1. **`BatteryState` RPC.** Its cube battery is built by the same engine code
+   (`cubeBatteryComponent.cpp` `GetCubeBatteryMsg`) and returned as protobuf through the gateway.
+   **Precondition:** `GetCubeBatteryMsg` returns nothing until Vector has a voltage reading on
+   record (the connected cube's, else the last cube heard), so a cube must have connected and
+   sent at least one voltage message first. Otherwise the reply has no `cube_battery` and the
+   test looks like a failure.
+2. **`CubeBattery` on the EventStream.** Stock only broadcasts it when the battery runs low
+   (5 readings under 1.1 V, `HandleCubeVoltageData`), so a healthy cube never emits it. Add a
+   broadcast on change plus the 10 s snapshot (`is_snapshot`), then check that subscribers with
+   **no filter, a whitelist and a blacklist** (the filter code takes different paths) all
+   survive and receive fields 5-8.
 
 Open: how to start a "scan now" (prefer a flag on the existing ConnectCube request over a new
 RPC). A real scan must run its full time and broadcast every cube seen.

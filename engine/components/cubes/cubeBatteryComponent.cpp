@@ -64,6 +64,10 @@ namespace {
   // Fork: a cube with a usable info record counts as "low" below this percent
   constexpr uint8_t kCubeInfoLowBattery_percent = 15;
 
+  // Fork: after a low-battery event, the next one needs the percent back at or above this
+  // (or the cube charging), so a percent wobbling around 15 % doesn't repeat the event
+  constexpr uint8_t kCubeInfoLowBatteryRearm_percent = 20;
+
   // Fork: values reported when kCubeBatteryFakeForkFields is on (all non-default on the wire)
   constexpr uint32_t kFakePercent = 42;
 }
@@ -267,6 +271,23 @@ void CubeBatteryComponent::HandleCubeInfo(const BleFactoryId& factoryId, const C
     battInfo.batteryVolts = info.batteryMv / 1000.f;
     battInfo.timeOfLastReading_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
     battInfo.numConsecutiveLowReadings = 0;
+
+    // The info-record version of stock's "5 low readings" event: once per drop below 15 %.
+    // The EventStream already gets the level flip through the change broadcast.
+    const bool isLow = (info.batteryPercent < kCubeInfoLowBattery_percent) && !info.isCharging;
+    if (isLow && !battInfo.infoLowReported) {
+      battInfo.infoLowReported = true;
+      PRINT_NAMED_WARNING("CubeBatteryComponent.HandleCubeInfo.LowCubeBattery",
+                          "Low cube battery detected. %u %%, %u mV, factoryId %s",
+                          info.batteryPercent, info.batteryMv, factoryId.c_str());
+      // Same event and fields as stock (no serial)
+      DASMSG(cube_low_battery, "cube.low_battery", "Indicates that the connected cube has reported a low battery voltage");
+      DASMSG_SET(i1, (int) info.batteryMv, "Cube battery voltage (mV)");
+      DASMSG_SET(s1, factoryId, "Cube factory ID");
+      DASMSG_SEND();
+    } else if (info.isCharging || (info.batteryPercent >= kCubeInfoLowBatteryRearm_percent)) {
+      battInfo.infoLowReported = false;
+    }
   }
 
   // Compare again on the next tick, so a change (e.g. charging started) is broadcast right away

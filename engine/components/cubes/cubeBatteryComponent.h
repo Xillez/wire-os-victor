@@ -83,6 +83,7 @@ private:
     float batteryVolts = -1.f;
     float timeOfLastReading_sec = -1.f; // basestation timer
     int numConsecutiveLowReadings = 0;
+    bool infoLowReported = false; // fork: low-battery event already sent for the info record's percent
   };
 
   std::map<BleFactoryId, CubeBatteryInfo> _cubeBatteryInfo;

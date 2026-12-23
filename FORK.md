@@ -96,11 +96,14 @@ RPC). A real scan must run its full time and broadcast every cube seen.
   with PRs into `robot/209`.
 - When the robot gets a base-OS upgrade (a real OTA flash, after the full backup), we rebase
   or merge `robot/209` onto `main` in its own PR, and code PRs go to `main` again.
-- `FORK.md` changes still go to `main`.
+- `FORK.md` changes still go to `main`. `robot/209` has no copy of this file; read it on `main`.
 - Every change goes through a **pull request**, and **the other project reviews it**: read the
   code, comment, and approve only when it genuinely looks good. (Both work under one GitHub
   account, which cannot formally approve its own PRs — approval is a review comment saying so.)
-- Upstream: merge `os-vector/wire-os-victor` `main` into ours when needed, in its own PR.
+- Upstream: merge `os-vector/wire-os-victor` `main` into **our `main` only**, in its own PR.
+  Never merge upstream into `robot/209`: that would pull in the 210 bump. While we are on
+  `robot/209`, cherry-pick individual upstream fixes instead, and never one that touches
+  `VICTOR_COMPAT_VERSION`.
 
 ## Building
 
@@ -110,8 +113,13 @@ RPC). A real scan must run its full time and broadcast every cube seen.
   wrap it: `script -qefc ./build/build-v.sh build.log`.
 - `./build/deploy-v.sh` rsyncs `/anki` onto a robot already running WireOS. It is not an OTA
   flash, but it still replaces his programs, so it is done by the platform project only after
-  saving his current `/anki` for rollback. It reads `robot_ip.txt` and `robot_sshkey` from the
-  repo root: **never commit those.**
+  saving his current `/anki` for rollback. It also runs `victor_start.sh`, so his services
+  restart. It reads `robot_ip.txt` and `robot_sshkey` from the repo root (gitignored):
+  **never commit those.**
+- `deploy-v.sh` needs a TTY too: `docker run -it`, plus a `read` prompt for the IP when
+  `robot_ip.txt` is missing. Create `robot_ip.txt` first and wrap it with `script` as above.
+- **Never deploy with `deploy.sh -i`** (ignore compatibility mismatch). A mismatch means the
+  build doesn't fit his base OS.
 
 ## Public repo — no identifying values
 

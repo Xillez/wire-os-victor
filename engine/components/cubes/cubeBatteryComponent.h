@@ -103,6 +103,10 @@ private:
   LastBroadcast _lastBroadcast;
   float _lastComparedReading_sec = -1.f; // timeOfLastReading_sec of the last reading compared
 
+  // Fork: the cube's info record if it knows its chemistry and percent, else nullptr. Such a
+  // record replaces the stock voltage message as the battery source for that cube.
+  const CubeInfo* GetUsableCubeInfo(const BleFactoryId& factoryId) const;
+
   // Fill in the fork fields (percent, is_charging, chemistry) from what we know about the cube
   void SetForkFields(external_interface::CubeBattery& msg,
                      const BleFactoryId& factoryId,

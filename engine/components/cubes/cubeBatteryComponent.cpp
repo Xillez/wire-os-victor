@@ -61,6 +61,9 @@ namespace {
   // Fork: only treat a percent change this big as "changed", so ADC noise doesn't flood the stream
   constexpr int kPercentChangeToBroadcast = 5;
 
+  // Fork: a cube with a usable info record counts as "low" below this percent
+  constexpr uint8_t kCubeInfoLowBattery_percent = 15;
+
   // Fork: values reported when kCubeBatteryFakeForkFields is on (all non-default on the wire)
   constexpr uint32_t kFakePercent = 42;
 }
@@ -122,9 +125,13 @@ std::unique_ptr<external_interface::CubeBattery> CubeBatteryComponent::GetCubeBa
   const auto& cubeInfo = _cubeBatteryInfo[cubeToSend];
   using namespace external_interface;
   auto msg = std::make_unique<CubeBattery>();
-  msg->set_level((cubeInfo.batteryVolts > kCubeLowBatteryThresh_volts) ?
-                 CubeBattery_CubeBatteryLevel_Normal :
-                 CubeBattery_CubeBatteryLevel_Low);
+  // A custom cube with a usable info record: level from its percent (a LiPo at 3.8 V is not
+  // "normal" just for being above the alkaline 1.1 V threshold). Otherwise the stock rule.
+  const CubeInfo* usableInfo = GetUsableCubeInfo(cubeToSend);
+  const bool isLow = (usableInfo != nullptr) ?
+                     (usableInfo->batteryPercent < kCubeInfoLowBattery_percent) :
+                     (cubeInfo.batteryVolts <= kCubeLowBatteryThresh_volts);
+  msg->set_level(isLow ? CubeBattery_CubeBatteryLevel_Low : CubeBattery_CubeBatteryLevel_Normal);
   msg->set_factory_id(cubeToSend);
   msg->set_battery_volts(cubeInfo.batteryVolts);
   const auto now_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
@@ -148,11 +155,9 @@ void CubeBatteryComponent::SetForkFields(external_interface::CubeBattery& msg,
   }
 
   // A custom cube that knows its chemistry and percent reports them through its info service
-  const auto cubeInfoIt = _cubeInfo.find(factoryId);
-  if ((cubeInfoIt != _cubeInfo.end()) &&
-      (cubeInfoIt->second.chemistry != CubeInfo::Chemistry::Unknown) &&
-      cubeInfoIt->second.HasPercent()) {
-    const auto& cubeInfo = cubeInfoIt->second;
+  const CubeInfo* usableInfo = GetUsableCubeInfo(factoryId);
+  if (usableInfo != nullptr) {
+    const auto& cubeInfo = *usableInfo;
     msg.set_chemistry(cubeInfo.chemistry == CubeInfo::Chemistry::Lipo1S ?
                       CubeBattery_CubeBatteryChemistry_LIPO_1S :
                       CubeBattery_CubeBatteryChemistry_ALKALINE_1V5);
@@ -239,9 +244,31 @@ void CubeBatteryComponent::BroadcastConnectedCubeBatteryIfNeeded()
 }
 
 
+const CubeInfo* CubeBatteryComponent::GetUsableCubeInfo(const BleFactoryId& factoryId) const
+{
+  const auto it = _cubeInfo.find(factoryId);
+  if ((it == _cubeInfo.end()) ||
+      (it->second.chemistry == CubeInfo::Chemistry::Unknown) ||
+      !it->second.HasPercent()) {
+    return nullptr;
+  }
+  return &it->second;
+}
+
+
 void CubeBatteryComponent::HandleCubeInfo(const BleFactoryId& factoryId, const CubeInfo& info)
 {
   _cubeInfo[factoryId] = info;
+
+  // A usable record is a battery reading of its own, so CubeBattery works without the stock
+  // VOLTAGE_DATA (which can't carry a LiPo's 3-4.2 V)
+  if ((GetUsableCubeInfo(factoryId) != nullptr) && (info.batteryMv > 0)) {
+    auto& battInfo = _cubeBatteryInfo[factoryId];
+    battInfo.batteryVolts = info.batteryMv / 1000.f;
+    battInfo.timeOfLastReading_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
+    battInfo.numConsecutiveLowReadings = 0;
+  }
+
   // Compare again on the next tick, so a change (e.g. charging started) is broadcast right away
   // instead of waiting for the next voltage reading
   _lastComparedReading_sec = -1.f;
@@ -264,6 +291,16 @@ float CubeBatteryComponent::GetCubeBatteryVoltage(const BleFactoryId& factoryId)
 void CubeBatteryComponent::HandleCubeVoltageData(const BleFactoryId& factoryId,
                                                  const CubeVoltageData& voltageData)
 {
+  // Fork: for a cube with a usable info record, the record is the battery source. VOLTAGE_DATA
+  // then only shows the cube is alive: refresh the reading time, no range check, no warning.
+  if (GetUsableCubeInfo(factoryId) != nullptr) {
+    const auto it = _cubeBatteryInfo.find(factoryId);
+    if (it != _cubeBatteryInfo.end()) {
+      it->second.timeOfLastReading_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
+    }
+    return;
+  }
+
   // Convert from raw ADC counts to volts
   const float batteryVolts = voltageData.railVoltageCnts * kBatteryRawCntsToVolts;
   

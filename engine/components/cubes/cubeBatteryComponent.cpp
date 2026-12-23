@@ -129,12 +129,13 @@ std::unique_ptr<external_interface::CubeBattery> CubeBatteryComponent::GetCubeBa
   msg->set_battery_volts(cubeInfo.batteryVolts);
   const auto now_sec = BaseStationTimer::getInstance()->GetCurrentTimeInSeconds();
   msg->set_time_since_last_reading_sec(now_sec - cubeInfo.timeOfLastReading_sec);
-  SetForkFields(*msg, cubeInfo);
+  SetForkFields(*msg, cubeToSend, cubeInfo);
   return msg;
 }
 
 
 void CubeBatteryComponent::SetForkFields(external_interface::CubeBattery& msg,
+                                         const BleFactoryId& factoryId,
                                          const CubeBatteryInfo& info) const
 {
   using namespace external_interface;
@@ -146,8 +147,22 @@ void CubeBatteryComponent::SetForkFields(external_interface::CubeBattery& msg,
     return;
   }
 
-  // Cubes only report a voltage so far (the stock protocol's VOLTAGE_DATA), which means a
-  // 1.5 V alkaline cell. LIPO_1S comes with the custom cube's own battery message.
+  // A custom cube that knows its chemistry and percent reports them through its info service
+  const auto cubeInfoIt = _cubeInfo.find(factoryId);
+  if ((cubeInfoIt != _cubeInfo.end()) &&
+      (cubeInfoIt->second.chemistry != CubeInfo::Chemistry::Unknown) &&
+      cubeInfoIt->second.HasPercent()) {
+    const auto& cubeInfo = cubeInfoIt->second;
+    msg.set_chemistry(cubeInfo.chemistry == CubeInfo::Chemistry::Lipo1S ?
+                      CubeBattery_CubeBatteryChemistry_LIPO_1S :
+                      CubeBattery_CubeBatteryChemistry_ALKALINE_1V5);
+    msg.set_percent(cubeInfo.batteryPercent);
+    msg.set_is_charging(cubeInfo.isCharging);
+    return;
+  }
+
+  // Otherwise all we have is the stock protocol's VOLTAGE_DATA, which means a 1.5 V alkaline
+  // cell (stock cubes, and custom cubes that don't know their percent).
   const float fraction = (info.batteryVolts - kAlkalineEmpty_volts) /
                          (kAlkalineFull_volts - kAlkalineEmpty_volts);
   const float clamped = std::min(std::max(fraction, 0.f), 1.f);
@@ -221,6 +236,15 @@ void CubeBatteryComponent::BroadcastConnectedCubeBatteryIfNeeded()
   _lastBroadcast.time_sec = now_sec;
 
   _gi->Broadcast(ExternalMessageRouter::Wrap(msg.release()));
+}
+
+
+void CubeBatteryComponent::HandleCubeInfo(const BleFactoryId& factoryId, const CubeInfo& info)
+{
+  _cubeInfo[factoryId] = info;
+  // Compare again on the next tick, so a change (e.g. charging started) is broadcast right away
+  // instead of waiting for the next voltage reading
+  _lastComparedReading_sec = -1.f;
 }
 
 

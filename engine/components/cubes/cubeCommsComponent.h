@@ -112,6 +112,10 @@ public:
   // Returns the FactoryId of the currently-connected cube, or empty string if there is no connected cube
   BleFactoryId GetConnectedCubeFactoryId() const;
   
+  // Fork: the connected custom cube's info record (hw rev, firmware version, serial, battery),
+  // or nullptr if no cube is connected or it is a stock cube without the info service
+  const CubeInfo* GetConnectedCubeInfo() const { return _hasConnectedCubeInfo ? &_connectedCubeInfo : nullptr; }
+
   // Set whether or not to broadcast ObjectAvailable messages to game
   void SetBroadcastObjectAvailable(const bool enable = true) { _broadcastObjectAvailableMsg = enable; }
   
@@ -165,6 +169,9 @@ private:
   // Handler for messages from light cubes
   void HandleCubeMessage(const BleFactoryId& factoryId, const MessageCubeToEngine& msg);
   
+  // Fork: handler for the custom cube's info record
+  void HandleCubeInfo(const BleFactoryId& factoryId, const CubeInfo& info);
+
   // Handler for when light cube BLE connection is established/unestablished
   void HandleConnectionStateChange(const BleFactoryId& factoryId, const bool connected);
   
@@ -220,6 +227,10 @@ private:
   // Whether or not to broadcast incoming ObjectAvailable messages to game
   bool _broadcastObjectAvailableMsg = false;
   
+  // Fork: info record of the connected custom cube (cleared on disconnect)
+  CubeInfo _connectedCubeInfo;
+  bool _hasConnectedCubeInfo = false;
+
   // The list of cubes that we have heard from while scanning for
   // cubes. It is a map of FactoryID to last RSSI (signal strength).
   std::map<BleFactoryId, int> _cubeScanResults;

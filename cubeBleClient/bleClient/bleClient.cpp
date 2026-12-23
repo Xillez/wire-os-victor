@@ -14,6 +14,7 @@
  **/
   
 #include "bleClient.h"
+#include "cubeBleClient/cubeInfo.h"
 #include "anki-ble/common/anki_ble_uuids.h"
 #include "anki-ble/common/gatt_constants.h"
 #include "util/logging/DAS.h"
@@ -22,6 +23,7 @@
 #include "util/string/stringUtils.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace Anki {
 namespace Vector {
@@ -269,6 +271,17 @@ void BleClient::OnOutboundConnectionChange(const std::string& address,
   
   if (connected) {
     _connectionId = connection_id;
+    // Fork: remember whether this is a custom cube with the info characteristic
+    bool hasCubeInfo = false;
+    for (const auto& r : records) {
+      if ((r.type == BluetoothDaemon::GattDbRecordType::Characteristic) &&
+          Util::StringCaseInsensitiveEquals(std::string(r.uuid, strnlen(r.uuid, sizeof(r.uuid))),
+                                            kCubeInfo_128_BIT_UUID)) {
+        hasCubeInfo = true;
+        break;
+      }
+    }
+    _hasCubeInfoCharacteristic = hasCubeInfo;
     // Immediately read the cube firmware version
     _pendingFirmwareCheckOrUpdate = true;
     ReadCharacteristic(_connectionId, Anki::kCubeAppVersion_128_BIT_UUID);
@@ -282,6 +295,7 @@ void BleClient::OnOutboundConnectionChange(const std::string& address,
     _connectionId = -1;
     _cubeAddress.clear();
     _pendingFirmwareCheckOrUpdate = false;
+    _hasCubeInfoCharacteristic = false;
   }
 }
 
@@ -296,9 +310,18 @@ void BleClient::OnCharacteristicReadResult(const int connection_id,
     return;
   }
 
+  const bool isCubeInfo = Util::StringCaseInsensitiveEquals(characteristic_uuid, kCubeInfo_128_BIT_UUID);
+
   if (error) {
     PRINT_NAMED_WARNING("BleClient.OnCharacteristicReadResult.Error",
-                        "error %d", error);
+                        "error %d%s", error, isCubeInfo ? " (cube info, not retried)" : "");
+    return;
+  }
+
+  if (isCubeInfo) {
+    if (_cubeInfoCallback) {
+      _cubeInfoCallback(_cubeAddress, data);
+    }
     return;
   }
 
@@ -319,6 +342,7 @@ void BleClient::OnCharacteristicReadResult(const int connection_id,
     if (cubeFirmwareVersion == _cubeFirmwareVersionOnDisk) {
       // Firmware versions match! Yay.
       _pendingFirmwareCheckOrUpdate = false;
+      ReadCubeInfoIfPresent();
     } else {
       // Flash the cube with the firmware we have on disk
       PRINT_NAMED_INFO("BleClient.OnCharacteristicReadResult.FirmwareVersionMismatch",
@@ -368,7 +392,22 @@ void BleClient::OnReceiveMessage(const int connection_id,
     if (_receiveDataCallback) {
       _receiveDataCallback(_cubeAddress, value);
     }
+  } else if (Util::StringCaseInsensitiveEquals(characteristic_uuid, kCubeInfo_128_BIT_UUID)) {
+    // Fork: the custom cube notifies its info record when the battery state changes
+    if (_cubeInfoCallback) {
+      _cubeInfoCallback(_cubeAddress, value);
+    }
   }
+}
+
+
+void BleClient::ReadCubeInfoIfPresent()
+{
+  // Stock cubes don't have the characteristic: nothing to read, nothing to log
+  if (!_hasCubeInfoCharacteristic || (_connectionId < 0)) {
+    return;
+  }
+  ReadCharacteristic(_connectionId, kCubeInfo_128_BIT_UUID);
 }
 
 

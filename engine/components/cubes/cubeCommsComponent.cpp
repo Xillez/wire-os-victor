@@ -81,6 +81,7 @@ CubeCommsComponent::CubeCommsComponent()
   _cubeBleClient->RegisterCubeConnectionCallback   (std::bind(&CubeCommsComponent::HandleConnectionStateChange, this, std::placeholders::_1, std::placeholders::_2));
   _cubeBleClient->RegisterScanFinishedCallback     (std::bind(&CubeCommsComponent::HandleScanForCubesFinished,  this));
   _cubeBleClient->RegisterConnectionFailedCallback (std::bind(&CubeCommsComponent::HandleConnectionFailed,      this, std::placeholders::_1));
+  _cubeBleClient->RegisterCubeInfoCallback         (std::bind(&CubeCommsComponent::HandleCubeInfo,              this, std::placeholders::_1, std::placeholders::_2));
 }
 
 
@@ -594,6 +595,25 @@ void CubeCommsComponent::HandleCubeMessage(const BleFactoryId& factoryId, const 
 }
 
 
+void CubeCommsComponent::HandleCubeInfo(const BleFactoryId& factoryId, const CubeInfo& info)
+{
+  if (factoryId != GetConnectedCubeFactoryId()) {
+    return;
+  }
+
+  // The serial identifies the cube: it is deliberately not logged
+  LOG_INFO("CubeCommsComponent.HandleCubeInfo",
+           "Custom cube: hw rev %u, fw %u.%u.%u, battery %u mV, percent %d, chemistry %u, charging %d",
+           info.hwRev, info.fwMajor, info.fwMinor, info.fwPatch, info.batteryMv,
+           info.HasPercent() ? (int) info.batteryPercent : -1,
+           (unsigned) info.chemistry, info.isCharging);
+
+  _connectedCubeInfo = info;
+  _hasConnectedCubeInfo = true;
+  _robot->GetCubeBatteryComponent().HandleCubeInfo(factoryId, info);
+}
+
+
 void CubeCommsComponent::HandleConnectionStateChange(const BleFactoryId& factoryId, const bool connected)
 {
   LOG_INFO("CubeCommsComponent.HandleConnectionStateChange.Recvd", "FactoryID %s, connected %d",
@@ -648,6 +668,9 @@ void CubeCommsComponent::OnCubeConnected(const BleFactoryId& factoryId)
 
 void CubeCommsComponent::OnCubeDisconnected(const BleFactoryId& factoryId)
 {
+  _hasConnectedCubeInfo = false;
+  _connectedCubeInfo = CubeInfo{};
+
   const auto& activeId = GetActiveId(factoryId);
   
   if (activeId == ObservableObject::InvalidActiveID) {

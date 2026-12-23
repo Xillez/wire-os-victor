@@ -69,6 +69,10 @@ public:
   void HandleCubeVoltageData(const BleFactoryId& factoryId,
                              const CubeVoltageData& voltageData);
   
+  // Fork: the custom cube's info record. When it has a known chemistry and percent, CubeBattery
+  // reports those (and its charging flag) instead of the alkaline voltage map.
+  void HandleCubeInfo(const BleFactoryId& factoryId, const CubeInfo& info);
+
 private:
   
   Robot* _robot = nullptr;
@@ -82,6 +86,9 @@ private:
   };
 
   std::map<BleFactoryId, CubeBatteryInfo> _cubeBatteryInfo;
+
+  // Fork: last info record per custom cube (stock cubes never have one)
+  std::map<BleFactoryId, CubeInfo> _cubeInfo;
 
   // Fork: what was last broadcast on the EventStream, so CubeBattery is sent when it changes
   // and re-sent as a snapshot every few seconds while a cube is connected.
@@ -97,7 +104,9 @@ private:
   float _lastComparedReading_sec = -1.f; // timeOfLastReading_sec of the last reading compared
 
   // Fill in the fork fields (percent, is_charging, chemistry) from what we know about the cube
-  void SetForkFields(external_interface::CubeBattery& msg, const CubeBatteryInfo& info) const;
+  void SetForkFields(external_interface::CubeBattery& msg,
+                     const BleFactoryId& factoryId,
+                     const CubeBatteryInfo& info) const;
 
   // Broadcast the connected cube's battery if it changed, or as a snapshot when one is due
   void BroadcastConnectedCubeBatteryIfNeeded();

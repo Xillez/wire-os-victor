@@ -26,6 +26,37 @@ Stock Anki cubes must keep working. Cube connections stay on demand (battery).
   behaviour on the EventStream, custom cube OTA, FlashCubeLights/DisconnectCube erroring when
   no cube is connected.
 
+## EventStream format (agreed 2026-12-24, nothing implemented yet)
+
+How events flow: the engine broadcasts protobufs (`ExternalMessageRouter::Wrap`) or CLAD
+messages; `vic-gateway` streams them to clients. **`bin/vic-gateway` is a prebuilt binary** -
+DDL's `vector-cloud` gateway, built by the WireOS maintainer from an unpublished, modified copy
+(it knows Event fields 20-24, the public 2022 source does not). Two consequences:
+
+- **A new top-level `Event` oneof type crashes filtered subscribers** on a gateway that doesn't
+  know it (the whitelist/blacklist filter reflects on an empty oneof and panics). So: no new
+  top-level event types until we can rebuild the gateway.
+- **Object events (`ObjectAvailable`, `ObjectConnectionState`, moved/tapped...) arrive as CLAD and
+  the gateway rebuilds the protobuf itself**, copying only fields it knows - new fields in them
+  are dropped. Messages the engine sends as protobuf are re-marshalled, so unknown nested
+  fields should survive (to be verified on the robot before anything relies on it).
+
+Rules: additive only; oneof names snake_case (they are the filter keys); messages CamelCase;
+timestamps uint32 UTC seconds; state events are also re-sent every 10 s with `is_snapshot`.
+
+| Where | Field | Owner | Needs gateway source? |
+|---|---|---|---|
+| `CubeBattery` | 5 `percent` (uint32 0-100), 6 `is_charging`, 7 `chemistry` (ALKALINE_1V5 = 0, LIPO_1S = 1) | cube | probably not (protobuf path) - **first test** |
+| `ObjectEvent` inner oneof | 9 `cube_coordinator_state` {state, reason} | cube | not if sent as protobuf |
+| `ObjectAvailable` | 2 `rssi` (sint32), 3 `is_custom` | cube | **yes** (CLAD path) |
+| `ObjectConnectionState` | 5 `fw_version`, 6 `hw_rev`, 7 `serial`, 8 `rssi` | cube | **yes** (CLAD path) |
+| `Event` | 200 `active_feature` {feature, feature_type, intent_source, simple_mood, started_at_utc, is_snapshot} | api | **yes** (new top-level type) |
+| `Event` | 201-219 | api | reserved |
+| `Event` | 220-249 | cube | reserved fallback |
+
+Open: how to start a "scan now" (prefer a flag on the existing ConnectCube request over a new
+RPC). A real scan must run its full time and broadcast every cube seen.
+
 ## Branches and review
 
 - `main` is our working state. Nothing is pushed to it directly except merges.
